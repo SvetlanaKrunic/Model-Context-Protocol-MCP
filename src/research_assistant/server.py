@@ -1,4 +1,4 @@
-"""MCP server that exposes the paper tools over stdio."""
+"""MCP server that exposes the paper tools, resources and prompt over stdio."""
 
 from __future__ import annotations
 
@@ -8,7 +8,9 @@ from pathlib import Path
 from typing import Annotated
 
 from mcp.server.mcpserver import MCPServer
-from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.exceptions import ResourceNotFoundError, ToolError
+from mcp.shared.exceptions import MCPError
+from mcp.types import INVALID_PARAMS
 from pydantic import Field
 
 from research_assistant import papers
@@ -41,7 +43,65 @@ def create_server(paper_dir: Path) -> MCPServer:
         """Return the stored metadata of a paper found by an earlier search."""
         return papers.extract_info(paper_id, paper_dir=paper_dir)
 
+    @server.resource("papers://folders", mime_type="text/markdown")
+    def folders() -> str:
+        """List the topics that have stored papers."""
+        topics = papers.list_topics(paper_dir)
+        if not topics:
+            return "# Topics\n\nNo topics yet."
+        return "# Topics\n\n" + "\n".join(f"- {topic}" for topic in topics)
+
+    @server.resource("papers://{topic}", mime_type="text/markdown")
+    def topic_papers(topic: str) -> str:
+        """Show every stored paper of a topic."""
+        try:
+            found = papers.load_topic(topic, paper_dir=paper_dir)
+        except ValueError as exc:
+            raise ResourceNotFoundError(str(exc)) from exc
+        if not found:
+            raise ResourceNotFoundError(
+                f"No saved papers for topic {topic!r}. Search for it first."
+            )
+        return _topic_markdown(papers.topic_slug(topic), found)
+
+    @server.prompt()
+    def generate_search_prompt(topic: str, num_papers: int = 5) -> str:
+        """Ask Claude to find papers on a topic and summarize them."""
+        if not 1 <= num_papers <= papers.MAX_RESULTS_LIMIT:
+            # Only MCPError keeps its message; the SDK replaces other prompt errors.
+            raise MCPError(
+                INVALID_PARAMS, f"num_papers must be between 1 and {papers.MAX_RESULTS_LIMIT}"
+            )
+        return (
+            f"Search arXiv for {num_papers} papers about '{topic}' with the search_papers tool, "
+            "then call extract_info for each paper ID it returns.\n\n"
+            "For each paper, give its title, authors, publication date, main contribution "
+            "and method.\n\n"
+            "End with a short overview of the themes the papers share and the open questions "
+            "they leave."
+        )
+
     return server
+
+
+def _topic_markdown(slug: str, index: papers.PaperIndex) -> str:
+    sections = [f"# Papers on {slug}"]
+    for paper_id, paper in index.items():
+        # Files under paper_dir may be edited by hand or by other tools, so entries can be
+        # malformed; skip or tolerate them instead of failing the whole topic.
+        if not isinstance(paper, dict):
+            continue
+        authors = paper.get("authors", [])
+        authors_text = ", ".join(map(str, authors)) if isinstance(authors, list) else str(authors)
+        sections.append(
+            f"## {paper.get('title', 'Untitled')}\n\n"
+            f"- **Paper ID:** {paper_id}\n"
+            f"- **Authors:** {authors_text}\n"
+            f"- **Published:** {paper.get('published', 'unknown')}\n"
+            f"- **PDF:** {paper.get('pdf_url', 'n/a')}\n\n"
+            f"{paper.get('summary', '')}".rstrip()
+        )
+    return "\n\n".join(sections) + "\n"
 
 
 def main() -> int:

@@ -80,6 +80,16 @@ def extract_info(paper_id: str, *, paper_dir: Path) -> str:
     return f"No saved information for paper {paper_id}."
 
 
+def list_topics(paper_dir: Path) -> list[str]:
+    """Return the topics that have stored papers, sorted by name."""
+    return sorted(path.parent.name for path in paper_dir.glob(f"*/{INFO_FILENAME}"))
+
+
+def load_topic(topic: str, *, paper_dir: Path) -> PaperIndex:
+    """Return the stored papers of a topic, keyed by paper ID; empty when there are none."""
+    return _load_index(paper_dir / topic_slug(topic) / INFO_FILENAME)
+
+
 def _load_index(path: Path) -> PaperIndex:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
