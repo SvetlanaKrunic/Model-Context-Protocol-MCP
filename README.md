@@ -52,7 +52,7 @@ tests/                    test suite
 - [x] Project setup: packaging, configuration, linting, tests, CI
 - [x] Tool-using chatbot for paper search
 - [x] Research MCP server
-- [ ] MCP client
+- [x] MCP client
 - [ ] Multi-server client with reference servers (filesystem, fetch)
 - [ ] Resources and prompt templates
 - [ ] Claude Desktop integration
