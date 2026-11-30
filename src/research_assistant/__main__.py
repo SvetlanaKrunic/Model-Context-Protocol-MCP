@@ -121,7 +121,11 @@ def parse_prompt_command(line: str) -> tuple[str, dict[str, str]]:
 
     Raises `ValueError` with a message for the user when the line is malformed.
     """
-    tokens = shlex.split(line)
+    lexer = shlex.shlex(line, posix=True)
+    lexer.whitespace_split = True
+    # Keep backslashes literal so Windows paths survive; quotes still group words.
+    lexer.escape = ""
+    tokens = list(lexer)
     if len(tokens) < 2 or tokens[0] != "/prompt":
         raise ValueError("usage: /prompt <name> key=value ...")
     arguments: dict[str, str] = {}

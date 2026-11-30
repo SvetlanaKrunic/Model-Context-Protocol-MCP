@@ -13,6 +13,15 @@ def test_parses_prompt_name_and_quoted_arguments() -> None:
     )
 
 
+def test_keeps_backslashes_in_windows_paths() -> None:
+    line = r'/prompt read path=C:\papers\notes title="My notes"'
+
+    assert parse_prompt_command(line) == (
+        "read",
+        {"path": r"C:\papers\notes", "title": "My notes"},
+    )
+
+
 @pytest.mark.parametrize(
     ("line", "message"),
     [
