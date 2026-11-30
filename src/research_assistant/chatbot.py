@@ -1,4 +1,4 @@
-"""Chatbot that answers research questions with tools served by an MCP server."""
+"""Chatbot that answers research questions with tools, prompts and resources of MCP servers."""
 
 from __future__ import annotations
 
@@ -6,9 +6,10 @@ import json
 import logging
 
 import anthropic
-from anthropic.lib.tools.mcp import mcp_content
+from anthropic.lib.tools.mcp import mcp_content, mcp_message
 from anthropic.types import MessageParam, ToolParam, ToolResultBlockParam, ToolUseBlock
 from mcp import Client
+from mcp.types import Prompt
 
 from research_assistant.config import ConfigError
 
@@ -21,52 +22,68 @@ logger = logging.getLogger(__name__)
 class Chatbot:
     """Answers one query at a time, running tool calls until Claude gives a final answer."""
 
-    def __init__(
-        self,
-        anthropic_client: anthropic.AsyncAnthropic,
-        model: str,
-        tools: list[ToolParam],
-        tool_clients: dict[str, Client],
-    ) -> None:
+    def __init__(self, anthropic_client: anthropic.AsyncAnthropic, model: str) -> None:
         self._anthropic = anthropic_client
         self._model = model
-        self._tools = tools
-        self._tool_clients = tool_clients
+        self._tools: list[ToolParam] = []
+        self._tool_clients: dict[str, Client] = {}
+        self._prompts: dict[str, tuple[Prompt, Client]] = {}
+        self._resource_clients: dict[str, Client] = {}
+        self._template_clients: dict[str, Client] = {}
+        self._owners: dict[tuple[str, str], str] = {}
 
     @classmethod
     async def create(
         cls, anthropic_client: anthropic.AsyncAnthropic, model: str, clients: dict[str, Client]
     ) -> Chatbot:
-        """Build a chatbot that offers Claude every tool of every connected MCP server.
+        """Build a chatbot that uses the tools, prompts and resources of every server.
 
         `clients` maps server names to connected clients. Raises `ConfigError` when two
-        servers provide a tool with the same name.
+        servers provide a tool or a prompt with the same name.
         """
-        tools: list[ToolParam] = []
-        tool_clients: dict[str, Client] = {}
-        tool_servers: dict[str, str] = {}
+        chatbot = cls(anthropic_client, model)
         for server_name, client in clients.items():
-            for tool in (await client.list_tools()).tools:
-                if tool.name in tool_servers:
-                    raise ConfigError(
-                        f"tool {tool.name!r} is provided by both "
-                        f"{tool_servers[tool.name]!r} and {server_name!r}"
-                    )
-                tool_servers[tool.name] = server_name
-                tool_clients[tool.name] = client
-                tools.append(
-                    {
-                        "name": tool.name,
-                        "description": tool.description or "",
-                        "input_schema": tool.input_schema,
-                    }
-                )
-        logger.info("Loaded MCP tools: %s", ", ".join(tool_clients))
-        return cls(anthropic_client, model, tools, tool_clients)
+            await chatbot._add_server(server_name, client)
+        logger.info("Loaded MCP tools: %s", ", ".join(chatbot._tool_clients))
+        return chatbot
 
-    async def ask(self, query: str) -> str:
-        """Return Claude's answer to a query. API errors propagate to the caller."""
-        messages: list[MessageParam] = [{"role": "user", "content": query}]
+    def list_prompts(self) -> list[Prompt]:
+        """Return the prompts of all connected servers."""
+        return [prompt for prompt, _ in self._prompts.values()]
+
+    async def get_prompt_messages(self, name: str, arguments: dict[str, str]) -> list[MessageParam]:
+        """Render a prompt on the server that provides it, as messages for Claude.
+
+        Raises `LookupError` for an unknown prompt; server errors propagate as `MCPError`.
+        """
+        entry = self._prompts.get(name)
+        if entry is None:
+            raise LookupError(f"No server provides a prompt named {name!r}")
+        result = await entry[1].get_prompt(name, arguments)
+        return [mcp_message(message) for message in result.messages]
+
+    async def read_resource(self, uri: str) -> str:
+        """Return the text of a resource from the server that provides it.
+
+        Raises `LookupError` when no server provides the URI; server errors propagate.
+        """
+        client = self._resource_clients.get(uri)
+        if client is None:
+            prefixes = [prefix for prefix in self._template_clients if uri.startswith(prefix)]
+            if not prefixes:
+                raise LookupError(f"No server provides {uri}")
+            client = self._template_clients[max(prefixes, key=len)]
+        result = await client.read_resource(uri)
+        return "\n".join(getattr(item, "text", "[binary content]") for item in result.contents)
+
+    async def ask(self, query: str | list[MessageParam]) -> str:
+        """Return Claude's answer to a query or to prompt messages.
+
+        API errors propagate to the caller.
+        """
+        messages: list[MessageParam] = (
+            [{"role": "user", "content": query}] if isinstance(query, str) else list(query)
+        )
         for _ in range(MAX_TOOL_ROUNDS):
             response = await self._anthropic.messages.create(
                 model=self._model, max_tokens=MAX_TOKENS, tools=self._tools, messages=messages
@@ -84,6 +101,35 @@ class Chatbot:
             ]
             messages.append({"role": "user", "content": results})
         return f"Stopped after {MAX_TOOL_ROUNDS} tool rounds without a final answer."
+
+    async def _add_server(self, server_name: str, client: Client) -> None:
+        capabilities = client.server_capabilities
+        if capabilities.tools is not None:
+            for tool in (await client.list_tools()).tools:
+                self._claim("tool", tool.name, server_name)
+                self._tool_clients[tool.name] = client
+                self._tools.append(
+                    {
+                        "name": tool.name,
+                        "description": tool.description or "",
+                        "input_schema": tool.input_schema,
+                    }
+                )
+        if capabilities.prompts is not None:
+            for prompt in (await client.list_prompts()).prompts:
+                self._claim("prompt", prompt.name, server_name)
+                self._prompts[prompt.name] = (prompt, client)
+        if capabilities.resources is not None:
+            for resource in (await client.list_resources()).resources:
+                self._resource_clients[str(resource.uri)] = client
+            templates = (await client.list_resource_templates()).resource_templates
+            for template in templates:
+                self._template_clients[template.uri_template.split("{", 1)[0]] = client
+
+    def _claim(self, kind: str, name: str, server_name: str) -> None:
+        owner = self._owners.setdefault((kind, name), server_name)
+        if owner != server_name:
+            raise ConfigError(f"{kind} {name!r} is provided by both {owner!r} and {server_name!r}")
 
     async def _run_tool(self, block: ToolUseBlock) -> ToolResultBlockParam:
         logger.info("Calling tool %s with %s", block.name, block.input)

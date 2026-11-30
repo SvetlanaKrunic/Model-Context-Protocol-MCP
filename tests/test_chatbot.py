@@ -167,3 +167,58 @@ async def test_duplicate_tool_names_are_rejected(mcp_client: Client) -> None:
         clients = {"research": mcp_client, "echo": echo_client}
         with pytest.raises(ConfigError, match="'extract_info' is provided by both"):
             await Chatbot.create(anthropic_client, "test-model", clients)
+
+
+async def make_chatbot(fake: FakeAnthropic, clients: dict[str, Client]) -> Chatbot:
+    anthropic_client: Any = fake
+    return await Chatbot.create(anthropic_client, "test-model", clients)
+
+
+async def test_reads_resources_from_the_server_that_provides_them(
+    mcp_client: Client, tmp_path: Path
+) -> None:
+    (tmp_path / "papers" / "physics").mkdir(parents=True)
+    (tmp_path / "papers" / "physics" / INFO_FILENAME).write_text(
+        '{"p1": {"title": "Waves"}}', "utf-8"
+    )
+    chatbot = await make_chatbot(FakeAnthropic(), {"research": mcp_client})
+
+    assert "- physics" in await chatbot.read_resource("papers://folders")
+    assert "## Waves" in await chatbot.read_resource("papers://physics")
+    with pytest.raises(LookupError, match="No server provides other://x"):
+        await chatbot.read_resource("other://x")
+
+
+async def test_prompt_messages_are_sent_to_claude(mcp_client: Client) -> None:
+    fake = FakeAnthropic(text_response("Summary."))
+    chatbot = await make_chatbot(fake, {"research": mcp_client})
+
+    assert [prompt.name for prompt in chatbot.list_prompts()] == ["generate_search_prompt"]
+    messages = await chatbot.get_prompt_messages(
+        "generate_search_prompt", {"topic": "physics", "num_papers": "2"}
+    )
+    answer = await chatbot.ask(messages)
+
+    assert answer == "Summary."
+    sent = fake.requests[0]["messages"][0]
+    assert sent["role"] == "user"
+    assert "2 papers about 'physics'" in sent["content"][0]["text"]
+    with pytest.raises(LookupError, match="nope"):
+        await chatbot.get_prompt_messages("nope", {})
+
+
+def prompt_server() -> MCPServer:
+    server = MCPServer("other")
+
+    @server.prompt(name="generate_search_prompt")
+    def other_prompt() -> str:
+        """Another prompt with a clashing name."""
+        return "Hi"
+
+    return server
+
+
+async def test_duplicate_prompt_names_are_rejected(mcp_client: Client) -> None:
+    async with Client(prompt_server()) as other_client:
+        with pytest.raises(ConfigError, match="prompt 'generate_search_prompt'"):
+            await make_chatbot(FakeAnthropic(), {"research": mcp_client, "other": other_client})
