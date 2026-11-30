@@ -1,20 +1,25 @@
-"""MCP server that exposes the paper tools, resources and prompt over stdio."""
+"""MCP server that exposes the paper tools, resources and prompt over stdio or HTTP."""
 
 from __future__ import annotations
 
+import hmac
 import logging
 import sys
 from pathlib import Path
 from typing import Annotated
 
+import uvicorn
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ResourceNotFoundError, ToolError
+from mcp.server.transport_security import TransportSecuritySettings
 from mcp.shared.exceptions import MCPError
 from mcp.types import INVALID_PARAMS, ToolAnnotations
 from pydantic import Field
+from starlette.responses import JSONResponse
+from starlette.types import ASGIApp, Receive, Scope, Send
 
 from research_assistant import papers
-from research_assistant.config import ConfigError, load_settings
+from research_assistant.config import LOCAL_HOSTS, ConfigError, Settings, load_settings
 
 SERVER_NAME = "research"
 
@@ -108,6 +113,53 @@ def _topic_markdown(slug: str, index: papers.PaperIndex) -> str:
     return "\n\n".join(sections) + "\n"
 
 
+class BearerTokenMiddleware:
+    """Reject HTTP requests that do not carry `Authorization: Bearer <token>`."""
+
+    def __init__(self, app: ASGIApp, token: str) -> None:
+        self._app = app
+        self._expected = f"Bearer {token}".encode()
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] == "http":
+            supplied = dict(scope["headers"]).get(b"authorization", b"")
+            # Constant-time comparison so response timing does not reveal the token.
+            if not hmac.compare_digest(supplied, self._expected):
+                response = JSONResponse(
+                    {"error": "unauthorized"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": "Bearer"},
+                )
+                await response(scope, receive, send)
+                return
+        await self._app(scope, receive, send)
+
+
+def create_http_app(server: MCPServer, host: str, token: str | None) -> ASGIApp:
+    """Serve `server` over stateless Streamable HTTP at `/mcp`, behind the token if one is set.
+
+    On a local address the SDK's DNS rebinding protection stays on. On any other address
+    the public host name is unknown in advance, and the required token protects the server.
+    """
+    security = (
+        None
+        if host in LOCAL_HOSTS
+        else TransportSecuritySettings(enable_dns_rebinding_protection=False)
+    )
+    app = server.streamable_http_app(stateless_http=True, transport_security=security, host=host)
+    return BearerTokenMiddleware(app, token) if token else app
+
+
+def serve(settings: Settings) -> None:
+    """Run the research server with the transport chosen in the settings."""
+    server = create_server(settings.paper_dir)
+    if settings.mcp_transport == "stdio":
+        server.run("stdio")
+        return
+    app = create_http_app(server, settings.host, settings.mcp_auth_token)
+    uvicorn.run(app, host=settings.host, port=settings.port, log_level=settings.log_level.lower())
+
+
 def main() -> int:
     try:
         settings = load_settings(require_api_key=False)
@@ -121,7 +173,7 @@ def main() -> int:
         stream=sys.stderr,
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
-    create_server(settings.paper_dir).run("stdio")
+    serve(settings)
     return 0
 
 

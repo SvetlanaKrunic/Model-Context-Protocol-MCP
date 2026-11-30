@@ -37,7 +37,12 @@ def main() -> int:
         settings = load_settings()
         servers = load_server_config(
             Path(CONFIG_FILENAME),
-            {"PAPER_DIR": str(settings.paper_dir), "LOG_LEVEL": settings.log_level},
+            # MCP_TRANSPORT keeps a research server on stdio even if .env selects HTTP.
+            {
+                "PAPER_DIR": str(settings.paper_dir),
+                "LOG_LEVEL": settings.log_level,
+                "MCP_TRANSPORT": "stdio",
+            },
         )
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)

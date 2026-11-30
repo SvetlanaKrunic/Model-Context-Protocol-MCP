@@ -49,3 +49,39 @@ def test_repr_does_not_leak_api_key() -> None:
     settings = load_settings({"ANTHROPIC_API_KEY": "secret-value"})
 
     assert "secret-value" not in repr(settings)
+
+
+def test_http_settings_default_to_local_stdio() -> None:
+    settings = load_settings({}, require_api_key=False)
+
+    assert (settings.mcp_transport, settings.host, settings.port) == ("stdio", "127.0.0.1", 8000)
+    assert settings.mcp_auth_token is None
+
+
+def test_local_http_server_needs_no_token() -> None:
+    settings = load_settings({"MCP_TRANSPORT": "HTTP", "PORT": "9000"}, require_api_key=False)
+
+    assert (settings.mcp_transport, settings.port) == ("http", 9000)
+
+
+def test_public_http_server_requires_a_token() -> None:
+    env = {"MCP_TRANSPORT": "http", "HOST": "0.0.0.0"}
+    with pytest.raises(ConfigError, match="MCP_AUTH_TOKEN"):
+        load_settings(env, require_api_key=False)
+
+    settings = load_settings({**env, "MCP_AUTH_TOKEN": "secret"}, require_api_key=False)
+    assert settings.mcp_auth_token == "secret"
+    assert "secret" not in repr(settings)
+
+
+@pytest.mark.parametrize(
+    ("env", "message"),
+    [
+        ({"MCP_TRANSPORT": "sse"}, "MCP_TRANSPORT"),
+        ({"PORT": "abc"}, "PORT"),
+        ({"PORT": "70000"}, "PORT"),
+    ],
+)
+def test_invalid_server_settings_raise(env: dict[str, str], message: str) -> None:
+    with pytest.raises(ConfigError, match=message):
+        load_settings(env, require_api_key=False)

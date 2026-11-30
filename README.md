@@ -77,6 +77,38 @@ Then check that the `research` and `fetch` tools are listed, that the `papers://
 resource can be attached to a chat, and that the `generate_search_prompt` prompt is offered.
 Server logs are in the `logs` folder next to the config file.
 
+## Remote Server (HTTP and Docker)
+
+The research server can also serve MCP over Streamable HTTP at `/mcp`. It is
+configured with environment variables (set them in the shell or the container,
+not in `.env`, or the chatbot and Claude Desktop would start it in HTTP mode too):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `MCP_TRANSPORT` | `stdio` | `stdio` or `http` |
+| `HOST` | `127.0.0.1` | address to listen on |
+| `PORT` | `8000` | port to listen on |
+| `MCP_AUTH_TOKEN` | none | clients must send `Authorization: Bearer <token>`; required when `HOST` is not local |
+
+Run it locally:
+
+```bash
+MCP_TRANSPORT=http uv run research-server
+```
+
+Build and run the Docker image (the token is passed at run time and never stored
+in the image; mount a volume on `/data` to keep stored papers across restarts):
+
+```bash
+docker build -t research-server .
+docker run -p 8000:8000 -e MCP_AUTH_TOKEN=<a long random string> -v research-data:/data research-server
+```
+
+To deploy it, use any host that runs a Dockerfile (for example Render or Fly.io):
+point it at this repository, set `MCP_AUTH_TOKEN` as a secret, and let the host
+provide `PORT` if it requires one. CI builds the image and checks the token on
+every push.
+
 ## Development
 
 ```bash

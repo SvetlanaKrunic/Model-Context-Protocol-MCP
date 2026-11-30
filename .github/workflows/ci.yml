@@ -30,3 +30,37 @@ jobs:
 
       - name: Test
         run: uv run pytest
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build image
+        run: docker build -t research-server .
+
+      - name: Start container
+        run: docker run -d --name research -p 8000:8000 -e MCP_AUTH_TOKEN=ci-token research-server
+
+      - name: Wait for the server
+        run: |
+          for _ in $(seq 1 30); do
+            curl -s -o /dev/null http://localhost:8000/mcp && exit 0
+            sleep 1
+          done
+          exit 1
+
+      - name: Check token authentication
+        run: |
+          body='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"ci","version":"0"}}}'
+          post() {
+            curl -s -o /dev/null -w '%{http_code}' -X POST http://localhost:8000/mcp \
+              -H 'Content-Type: application/json' \
+              -H 'Accept: application/json, text/event-stream' "$@" -d "$body"
+          }
+          test "$(post)" = 401
+          test "$(post -H 'Authorization: Bearer ci-token')" = 200
+
+      - name: Show container logs
+        if: failure()
+        run: docker logs research
