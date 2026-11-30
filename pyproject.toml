@@ -5,6 +5,7 @@ description = "An MCP-based research assistant: a multi-server chatbot that sear
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "anthropic>=2.14.0",
     "arxiv>=4.1.0",
     "python-dotenv>=1.2.4",
 ]

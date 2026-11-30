@@ -41,7 +41,7 @@ tests/                    test suite
 ## Roadmap
 
 - [x] Project setup: packaging, configuration, linting, tests, CI
-- [ ] Tool-using chatbot for paper search
+- [x] Tool-using chatbot for paper search
 - [ ] Research MCP server
 - [ ] MCP client
 - [ ] Multi-server client with reference servers (filesystem, fetch)
