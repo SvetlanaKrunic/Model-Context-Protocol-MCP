@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import threading
 from pathlib import Path
 from typing import Any
 
@@ -17,6 +18,9 @@ logger = logging.getLogger(__name__)
 
 # One shared client, because arxiv enforces its delay between requests per client instance.
 _DEFAULT_CLIENT = arxiv.Client()
+# The MCP server runs tool calls in worker threads; searches must not interleave their
+# read-merge-write of an index or their requests to arXiv.
+_SEARCH_LOCK = threading.Lock()
 
 PaperIndex = dict[str, dict[str, Any]]
 
@@ -46,22 +50,23 @@ def search_papers(
     info_path = paper_dir / topic_slug(topic) / INFO_FILENAME
 
     search = arxiv.Search(query=topic, max_results=max_results)
-    results = list((client or _DEFAULT_CLIENT).results(search))
+    with _SEARCH_LOCK:
+        results = list((client or _DEFAULT_CLIENT).results(search))
 
-    papers = _load_index(info_path)
-    paper_ids = []
-    for result in results:
-        paper_id = result.get_short_id()
-        papers[paper_id] = {
-            "title": result.title,
-            "authors": [author.name for author in result.authors],
-            "summary": result.summary,
-            "pdf_url": result.pdf_url,
-            "published": result.published.date().isoformat(),
-        }
-        paper_ids.append(paper_id)
+        papers = _load_index(info_path)
+        paper_ids = []
+        for result in results:
+            paper_id = result.get_short_id()
+            papers[paper_id] = {
+                "title": result.title,
+                "authors": [author.name for author in result.authors],
+                "summary": result.summary,
+                "pdf_url": result.pdf_url,
+                "published": result.published.date().isoformat(),
+            }
+            paper_ids.append(paper_id)
 
-    _save_index(info_path, papers)
+        _save_index(info_path, papers)
     logger.info("Stored %d papers for topic %r in %s", len(paper_ids), topic, info_path)
     return paper_ids
 

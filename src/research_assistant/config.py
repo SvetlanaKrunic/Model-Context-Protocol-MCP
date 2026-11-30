@@ -20,7 +20,7 @@ class ConfigError(RuntimeError):
 
 @dataclass(frozen=True, slots=True)
 class Settings:
-    anthropic_api_key: str
+    anthropic_api_key: str | None
     model: str = DEFAULT_MODEL
     log_level: str = DEFAULT_LOG_LEVEL
     paper_dir: Path = Path(DEFAULT_PAPER_DIR)
@@ -33,18 +33,21 @@ class Settings:
         )
 
 
-def load_settings(env: Mapping[str, str] | None = None) -> Settings:
+def load_settings(
+    env: Mapping[str, str] | None = None, *, require_api_key: bool = True
+) -> Settings:
     """Build settings from the given mapping, or from the process environment and `.env`.
 
     Passing an explicit mapping skips `.env` loading, which keeps tests isolated
-    from the developer's local configuration.
+    from the developer's local configuration. The MCP server never calls Claude,
+    so it passes `require_api_key=False`.
     """
     if env is None:
         load_dotenv()
         env = os.environ
 
-    api_key = env.get("ANTHROPIC_API_KEY", "").strip()
-    if not api_key:
+    api_key = env.get("ANTHROPIC_API_KEY", "").strip() or None
+    if api_key is None and require_api_key:
         raise ConfigError(
             "ANTHROPIC_API_KEY is not set. Copy .env.example to .env and add your key."
         )

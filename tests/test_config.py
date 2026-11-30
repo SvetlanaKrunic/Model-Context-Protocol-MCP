@@ -28,6 +28,12 @@ def test_missing_api_key_raises(value: str) -> None:
         load_settings({"ANTHROPIC_API_KEY": value})
 
 
+def test_api_key_is_optional_when_not_required() -> None:
+    settings = load_settings({}, require_api_key=False)
+
+    assert settings.anthropic_api_key is None
+
+
 def test_invalid_log_level_raises() -> None:
     with pytest.raises(ConfigError, match="LOG_LEVEL"):
         load_settings({"ANTHROPIC_API_KEY": "test-key", "LOG_LEVEL": "LOUD"})

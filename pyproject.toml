@@ -7,11 +7,13 @@ requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.14.0",
     "arxiv>=4.1.0",
+    "mcp>=2.3",
     "python-dotenv>=1.2.4",
 ]
 
 [project.scripts]
 research-assistant = "research_assistant.__main__:main"
+research-server = "research_assistant.server:main"
 
 [build-system]
 requires = ["hatchling"]

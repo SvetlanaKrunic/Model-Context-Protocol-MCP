@@ -23,6 +23,15 @@ cp .env.example .env   # then add your ANTHROPIC_API_KEY
 uv run research-assistant
 ```
 
+## MCP Server
+
+The paper tools are also exposed as an MCP server over stdio:
+
+```bash
+uv run research-server
+npx @modelcontextprotocol/inspector uv run research-server   # inspect it in the browser
+```
+
 ## Development
 
 ```bash
@@ -42,7 +51,7 @@ tests/                    test suite
 
 - [x] Project setup: packaging, configuration, linting, tests, CI
 - [x] Tool-using chatbot for paper search
-- [ ] Research MCP server
+- [x] Research MCP server
 - [ ] MCP client
 - [ ] Multi-server client with reference servers (filesystem, fetch)
 - [ ] Resources and prompt templates
