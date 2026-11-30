@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import tempfile
 import threading
 from pathlib import Path
 from typing import Any
@@ -20,6 +21,8 @@ logger = logging.getLogger(__name__)
 _DEFAULT_CLIENT = arxiv.Client()
 # The MCP server runs tool calls in worker threads; searches must not interleave their
 # read-merge-write of an index or their requests to arXiv.
+# shortcut: the lock is per process, so two servers (Claude Desktop and the chatbot) searching
+# the same topic at once can lose each other's papers; add a file lock if that becomes common.
 _SEARCH_LOCK = threading.Lock()
 
 PaperIndex = dict[str, dict[str, Any]]
@@ -105,7 +108,14 @@ def _load_index(path: Path) -> PaperIndex:
 
 def _save_index(path: Path, papers: PaperIndex) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    # Write to a sibling file first so an interrupted write never truncates the index.
-    tmp_path = path.with_name(path.name + ".tmp")
-    tmp_path.write_text(json.dumps(papers, indent=2, ensure_ascii=False), encoding="utf-8")
-    tmp_path.replace(path)
+    # Write to a uniquely named sibling first: an interrupted write never truncates the
+    # index, and two server processes never write the same temporary file.
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=path.parent, suffix=".tmp", delete=False
+    ) as tmp:
+        tmp.write(json.dumps(papers, indent=2, ensure_ascii=False))
+    try:
+        Path(tmp.name).replace(path)
+    except OSError:
+        Path(tmp.name).unlink(missing_ok=True)
+        raise

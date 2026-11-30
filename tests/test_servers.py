@@ -95,3 +95,10 @@ async def test_connect_all_skips_servers_that_fail_to_start(tmp_path: Path) -> N
 
     assert list(clients) == ["research"]
     assert '"title": "Mine"' in result.content[0].text
+
+
+def test_claude_desktop_example_config_is_valid() -> None:
+    servers = load_server_config(PROJECT_ROOT / "claude_desktop_config.example.json")
+
+    assert set(servers) == {"research", "fetch"}
+    assert servers["research"].args[:2] == ["--directory", "<PATH_TO_PROJECT>"]

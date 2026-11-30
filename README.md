@@ -59,6 +59,24 @@ The filesystem server is limited to `papers/` so the model cannot read `.env` or
 other project files. If you change `PAPER_DIR`, change the path in
 `server_config.json` as well.
 
+## Claude Desktop
+
+The research server also works in Claude Desktop. Copy
+`claude_desktop_config.example.json` into Claude Desktop's config file and replace
+`<PATH_TO_PROJECT>` with the absolute path of this repository:
+
+- Open Claude Desktop, then Settings -> Developer -> Edit Config.
+- The file is `%APPDATA%\Claude\claude_desktop_config.json`; for the Microsoft Store
+  version it is `%LOCALAPPDATA%\Packages\Claude_<id>\LocalCache\Roaming\Claude\claude_desktop_config.json`.
+  On macOS it is `~/Library/Application Support/Claude/claude_desktop_config.json`.
+- If Claude Desktop cannot find `uv` or `uvx`, use their full paths (`where uv` on Windows,
+  `which uv` on macOS).
+- Quit Claude Desktop completely (also from the system tray) and start it again.
+
+Then check that the `research` and `fetch` tools are listed, that the `papers://folders`
+resource can be attached to a chat, and that the `generate_search_prompt` prompt is offered.
+Server logs are in the `logs` folder next to the config file.
+
 ## Development
 
 ```bash
@@ -82,5 +100,5 @@ tests/                    test suite
 - [x] MCP client
 - [x] Multi-server client with reference servers (filesystem, fetch)
 - [x] Resources and prompt templates
-- [ ] Claude Desktop integration
+- [x] Claude Desktop integration
 - [ ] Remote deployment (Streamable HTTP, Docker)

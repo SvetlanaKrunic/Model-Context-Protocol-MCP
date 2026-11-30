@@ -125,3 +125,16 @@ async def test_topic_resource_tolerates_malformed_entries(tmp_path: Path) -> Non
     assert "## Waves" in text
     assert "**Authors:** Ada Lovelace" in text
     assert "bad" not in text
+
+
+async def test_tools_describe_their_side_effects(tmp_path: Path) -> None:
+    async with Client(create_server(tmp_path)) as client:
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+
+    search = tools["search_papers"].annotations
+    assert (search.read_only_hint, search.destructive_hint, search.open_world_hint) == (
+        False,
+        False,
+        True,
+    )
+    assert tools["extract_info"].annotations.read_only_hint is True

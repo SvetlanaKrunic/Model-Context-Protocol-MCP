@@ -10,7 +10,7 @@ from typing import Annotated
 from mcp.server.mcpserver import MCPServer
 from mcp.server.mcpserver.exceptions import ResourceNotFoundError, ToolError
 from mcp.shared.exceptions import MCPError
-from mcp.types import INVALID_PARAMS
+from mcp.types import INVALID_PARAMS, ToolAnnotations
 from pydantic import Field
 
 from research_assistant import papers
@@ -23,7 +23,11 @@ def create_server(paper_dir: Path) -> MCPServer:
     """Build the research server; `paper_dir` is fixed here and never exposed to clients."""
     server = MCPServer(SERVER_NAME)
 
-    @server.tool()
+    @server.tool(
+        annotations=ToolAnnotations(
+            read_only_hint=False, destructive_hint=False, open_world_hint=True
+        )
+    )
     def search_papers(
         topic: Annotated[str, Field(description="The topic to search for.")],
         max_results: Annotated[int, Field(description="Number of papers to return (1-20).")] = 5,
@@ -36,7 +40,7 @@ def create_server(paper_dir: Path) -> MCPServer:
             # The SDK hides the text of unexpected exceptions; invalid input must reach the model.
             raise ToolError(str(exc)) from exc
 
-    @server.tool()
+    @server.tool(annotations=ToolAnnotations(read_only_hint=True, open_world_hint=False))
     def extract_info(
         paper_id: Annotated[str, Field(description="The arXiv ID of the paper.")],
     ) -> str:

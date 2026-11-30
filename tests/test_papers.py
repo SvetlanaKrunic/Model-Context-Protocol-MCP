@@ -112,3 +112,10 @@ def test_extract_info_reports_missing_paper(tmp_path: Path) -> None:
     expected = "No saved information for paper nope."
     assert extract_info("nope", paper_dir=tmp_path) == expected
     assert extract_info("nope", paper_dir=tmp_path / "missing") == expected
+
+
+def test_search_leaves_no_temporary_files(tmp_path: Path) -> None:
+    run_search("physics", tmp_path, FakeClient([make_result("p1")]))
+    run_search("physics", tmp_path, FakeClient([make_result("p2")]))
+
+    assert [path.name for path in (tmp_path / "physics").iterdir()] == [INFO_FILENAME]
