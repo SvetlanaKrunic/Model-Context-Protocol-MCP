@@ -1,14 +1,26 @@
 import json
+import socket
+import threading
+import time
+from collections.abc import Iterator
 from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import Any
 
 import pytest
+import uvicorn
 from mcp import StdioServerParameters
 
 from research_assistant.config import ConfigError
 from research_assistant.papers import INFO_FILENAME
-from research_assistant.servers import CONFIG_FILENAME, connect_all, load_server_config
+from research_assistant.server import create_http_app, create_server
+from research_assistant.servers import (
+    CONFIG_FILENAME,
+    RemoteServer,
+    ServerParams,
+    connect_all,
+    load_server_config,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -56,7 +68,13 @@ def test_project_config_is_valid() -> None:
         ([], "mcpServers"),
         ({"servers": {}}, "mcpServers"),
         ({"mcpServers": {"a": "uvx"}}, "must be an object"),
-        ({"mcpServers": {"a": {"url": "http://localhost/mcp"}}}, "only stdio"),
+        ({"mcpServers": {"a": {"url": "http://x/mcp", "command": "uvx"}}}, "both 'url'"),
+        ({"mcpServers": {"a": {"url": "ftp://x/mcp"}}}, "http:// or https://"),
+        ({"mcpServers": {"a": {"url": "http://x/mcp", "headers": {"K": 1}}}}, "'headers'"),
+        (
+            {"mcpServers": {"a": {"url": "http://x.example/mcp", "headers": {"K": "v"}}}},
+            "use https://",
+        ),
         ({"mcpServers": {"a": {"args": []}}}, "'command'"),
         ({"mcpServers": {"a": {"command": "x", "args": "y"}}}, "'args'"),
         ({"mcpServers": {"a": {"command": "x", "env": {"K": 1}}}}, "'env'"),
@@ -102,3 +120,63 @@ def test_claude_desktop_example_config_is_valid() -> None:
 
     assert set(servers) == {"research", "fetch"}
     assert servers["research"].args[:2] == ["--directory", "<PATH_TO_PROJECT>"]
+
+
+def test_remote_server_headers_expand_environment_variables(tmp_path: Path) -> None:
+    entry = {
+        "url": "https://example.com/mcp",
+        "headers": {"Authorization": "Bearer ${TOKEN}", "X-Static": "plain"},
+    }
+    path = write_config(tmp_path, {"mcpServers": {"remote": entry}})
+
+    servers = load_server_config(path, environ={"TOKEN": "abc"})
+
+    assert servers["remote"] == RemoteServer(
+        url="https://example.com/mcp",
+        headers={"Authorization": "Bearer abc", "X-Static": "plain"},
+    )
+    with pytest.raises(ConfigError, match="TOKEN is not set"):
+        load_server_config(path, environ={})
+
+
+def free_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@pytest.fixture
+def http_server_url(tmp_path: Path) -> Iterator[str]:
+    port = free_port()
+    app = create_http_app(create_server(tmp_path), "127.0.0.1", "remote-token")
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="error"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    deadline = time.monotonic() + 10
+    while not server.started and time.monotonic() < deadline:
+        time.sleep(0.05)
+    yield f"http://127.0.0.1:{port}/mcp"
+    server.should_exit = True
+    thread.join(timeout=10)
+
+
+@pytest.mark.anyio
+async def test_connects_to_remote_server_with_token(http_server_url: str) -> None:
+    servers: dict[str, ServerParams] = {
+        "remote": RemoteServer(http_server_url, {"Authorization": "Bearer remote-token"}),
+        "no-token": RemoteServer(http_server_url),
+    }
+
+    async with AsyncExitStack() as stack:
+        clients = await connect_all(stack, servers)
+        tools = (await clients["remote"].list_tools()).tools
+
+    assert list(clients) == ["remote"]
+    assert {tool.name for tool in tools} == {"search_papers", "extract_info"}
+
+
+def test_local_http_url_may_send_headers(tmp_path: Path) -> None:
+    entry = {"url": "http://127.0.0.1:8000/mcp", "headers": {"Authorization": "Bearer t"}}
+    path = write_config(tmp_path, {"mcpServers": {"local": entry}})
+
+    assert load_server_config(path)["local"].url == "http://127.0.0.1:8000/mcp"

@@ -109,6 +109,17 @@ point it at this repository, set `MCP_AUTH_TOKEN` as a secret, and let the host
 provide `PORT` if it requires one. CI builds the image and checks the token on
 every push.
 
+To use a remote server from the chatbot, add a `url` entry to `server_config.json`.
+`${NAME}` in header values is read from the environment or `.env`, so the token
+never has to be written into the file:
+
+```json
+"research-remote": {
+  "url": "https://your-host.example.com/mcp",
+  "headers": {"Authorization": "Bearer ${RESEARCH_MCP_TOKEN}"}
+}
+```
+
 ## Development
 
 ```bash
@@ -133,4 +144,4 @@ tests/                    test suite
 - [x] Multi-server client with reference servers (filesystem, fetch)
 - [x] Resources and prompt templates
 - [x] Claude Desktop integration
-- [ ] Remote deployment (Streamable HTTP, Docker)
+- [x] Remote deployment (Streamable HTTP, Docker)

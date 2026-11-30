@@ -998,6 +998,7 @@ source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
     { name = "arxiv" },
+    { name = "httpx2" },
     { name = "mcp" },
     { name = "python-dotenv" },
 ]
@@ -1012,6 +1013,7 @@ dev = [
 requires-dist = [
     { name = "anthropic", specifier = ">=2.14.0" },
     { name = "arxiv", specifier = ">=4.1.0" },
+    { name = "httpx2", specifier = ">=2.16.2" },
     { name = "mcp", specifier = ">=2.3" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
 ]
