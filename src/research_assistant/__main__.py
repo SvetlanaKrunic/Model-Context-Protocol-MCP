@@ -6,36 +6,29 @@ import asyncio
 import logging
 import sys
 from contextlib import AsyncExitStack
+from pathlib import Path
 
 import anthropic
 import anyio.to_thread
-from mcp import Client, StdioServerParameters
+from mcp import StdioServerParameters
 
 from research_assistant import __version__
 from research_assistant.chatbot import Chatbot
 from research_assistant.config import ConfigError, Settings, load_settings
+from research_assistant.servers import CONFIG_FILENAME, connect_all, load_server_config
 
 EXIT_COMMANDS = {"quit", "exit"}
 
 logger = logging.getLogger(__name__)
 
 
-def server_params(settings: Settings) -> StdioServerParameters:
-    """Launch the research server with this interpreter and this process's settings.
-
-    The stdio client passes only a safe subset of the environment to the server, so the
-    settings it needs are handed over explicitly.
-    """
-    return StdioServerParameters(
-        command=sys.executable,
-        args=["-m", "research_assistant.server"],
-        env={"PAPER_DIR": str(settings.paper_dir), "LOG_LEVEL": settings.log_level},
-    )
-
-
 def main() -> int:
     try:
         settings = load_settings()
+        servers = load_server_config(
+            Path(CONFIG_FILENAME),
+            {"PAPER_DIR": str(settings.paper_dir), "LOG_LEVEL": settings.log_level},
+        )
     except ConfigError as exc:
         print(f"Configuration error: {exc}", file=sys.stderr)
         return 1
@@ -45,23 +38,27 @@ def main() -> int:
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
     )
     logger.info("Research assistant %s ready (model: %s)", __version__, settings.model)
+    # The filesystem server refuses to start on a directory that does not exist yet.
+    settings.paper_dir.mkdir(parents=True, exist_ok=True)
     try:
-        return asyncio.run(run(settings))
+        return asyncio.run(run(settings, servers))
     except KeyboardInterrupt:
         print()
         return 0
 
 
-async def run(settings: Settings) -> int:
-    """Connect to the research server and chat until the user quits."""
+async def run(settings: Settings, servers: dict[str, StdioServerParameters]) -> int:
+    """Connect to the MCP servers and chat until the user quits."""
     anthropic_client = anthropic.AsyncAnthropic(api_key=settings.anthropic_api_key)
     async with AsyncExitStack() as stack:
+        clients = await connect_all(stack, servers)
+        if not clients:
+            print("No MCP server could be started.", file=sys.stderr)
+            return 1
         try:
-            mcp_client = await stack.enter_async_context(Client(server_params(settings)))
-            chatbot = await Chatbot.create(anthropic_client, settings.model, mcp_client)
-        except Exception as exc:
-            logger.debug("Server start failed", exc_info=True)
-            print(f"Could not start the research server: {exc}", file=sys.stderr)
+            chatbot = await Chatbot.create(anthropic_client, settings.model, clients)
+        except ConfigError as exc:
+            print(f"Configuration error: {exc}", file=sys.stderr)
             return 1
         return await repl(chatbot)
 

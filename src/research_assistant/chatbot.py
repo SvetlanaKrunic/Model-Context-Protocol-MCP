@@ -10,6 +10,8 @@ from anthropic.lib.tools.mcp import mcp_content
 from anthropic.types import MessageParam, ToolParam, ToolResultBlockParam, ToolUseBlock
 from mcp import Client
 
+from research_assistant.config import ConfigError
+
 MAX_TOKENS = 16000
 MAX_TOOL_ROUNDS = 10
 
@@ -23,30 +25,44 @@ class Chatbot:
         self,
         anthropic_client: anthropic.AsyncAnthropic,
         model: str,
-        mcp_client: Client,
         tools: list[ToolParam],
+        tool_clients: dict[str, Client],
     ) -> None:
         self._anthropic = anthropic_client
         self._model = model
-        self._mcp = mcp_client
         self._tools = tools
+        self._tool_clients = tool_clients
 
     @classmethod
     async def create(
-        cls, anthropic_client: anthropic.AsyncAnthropic, model: str, mcp_client: Client
+        cls, anthropic_client: anthropic.AsyncAnthropic, model: str, clients: dict[str, Client]
     ) -> Chatbot:
-        """Build a chatbot that offers Claude every tool the connected MCP server lists."""
-        listed = (await mcp_client.list_tools()).tools
-        tools: list[ToolParam] = [
-            {
-                "name": tool.name,
-                "description": tool.description or "",
-                "input_schema": tool.input_schema,
-            }
-            for tool in listed
-        ]
-        logger.info("Loaded MCP tools: %s", ", ".join(tool["name"] for tool in tools))
-        return cls(anthropic_client, model, mcp_client, tools)
+        """Build a chatbot that offers Claude every tool of every connected MCP server.
+
+        `clients` maps server names to connected clients. Raises `ConfigError` when two
+        servers provide a tool with the same name.
+        """
+        tools: list[ToolParam] = []
+        tool_clients: dict[str, Client] = {}
+        tool_servers: dict[str, str] = {}
+        for server_name, client in clients.items():
+            for tool in (await client.list_tools()).tools:
+                if tool.name in tool_servers:
+                    raise ConfigError(
+                        f"tool {tool.name!r} is provided by both "
+                        f"{tool_servers[tool.name]!r} and {server_name!r}"
+                    )
+                tool_servers[tool.name] = server_name
+                tool_clients[tool.name] = client
+                tools.append(
+                    {
+                        "name": tool.name,
+                        "description": tool.description or "",
+                        "input_schema": tool.input_schema,
+                    }
+                )
+        logger.info("Loaded MCP tools: %s", ", ".join(tool_clients))
+        return cls(anthropic_client, model, tools, tool_clients)
 
     async def ask(self, query: str) -> str:
         """Return Claude's answer to a query. API errors propagate to the caller."""
@@ -72,7 +88,10 @@ class Chatbot:
     async def _run_tool(self, block: ToolUseBlock) -> ToolResultBlockParam:
         logger.info("Calling tool %s with %s", block.name, block.input)
         try:
-            result = await self._mcp.call_tool(block.name, block.input)
+            client = self._tool_clients.get(block.name)
+            if client is None:
+                raise ValueError(f"unknown tool {block.name!r}")
+            result = await client.call_tool(block.name, block.input)
             content = [mcp_content(item) for item in result.content]
             if not content and result.structured_content is not None:
                 content = [{"type": "text", "text": json.dumps(result.structured_content)}]

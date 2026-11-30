@@ -5,10 +5,10 @@ from typing import Any
 
 import pytest
 from mcp import Client
+from mcp.server.mcpserver import MCPServer
 
-from research_assistant.__main__ import server_params
 from research_assistant.chatbot import MAX_TOOL_ROUNDS, Chatbot
-from research_assistant.config import load_settings
+from research_assistant.config import ConfigError
 from research_assistant.papers import INFO_FILENAME
 from research_assistant.server import create_server
 
@@ -52,7 +52,7 @@ async def mcp_client(tmp_path: Path) -> AsyncIterator[Client]:
 
 async def ask(fake: FakeAnthropic, mcp_client: Client, query: str = "Hi") -> str:
     anthropic_client: Any = fake
-    chatbot = await Chatbot.create(anthropic_client, "test-model", mcp_client)
+    chatbot = await Chatbot.create(anthropic_client, "test-model", {"research": mcp_client})
     return await chatbot.ask(query)
 
 
@@ -132,15 +132,38 @@ async def test_reports_stop_reason_when_there_is_no_text(mcp_client: Client) -> 
     assert await ask(fake, mcp_client) == "No answer (stop reason: refusal)."
 
 
-async def test_server_subprocess_uses_the_chatbot_paper_dir(tmp_path: Path) -> None:
-    paper_dir = tmp_path / "custom"
-    (paper_dir / "topic").mkdir(parents=True)
-    (paper_dir / "topic" / INFO_FILENAME).write_text('{"x1": {"title": "Mine"}}', "utf-8")
-    settings = load_settings({"PAPER_DIR": str(paper_dir)}, require_api_key=False)
+def echo_server(tool_name: str = "echo") -> MCPServer:
+    server = MCPServer("echo")
 
-    async with Client(server_params(settings)) as client:
-        tools = (await client.list_tools()).tools
-        result = await client.call_tool("extract_info", {"paper_id": "x1"})
+    @server.tool(name=tool_name)
+    def echo(text: str) -> str:
+        """Return the text unchanged."""
+        return f"echo: {text}"
 
-    assert {tool.name for tool in tools} == {"search_papers", "extract_info"}
-    assert '"title": "Mine"' in result.content[0].text
+    return server
+
+
+async def test_routes_each_tool_to_its_own_server(mcp_client: Client) -> None:
+    fake = FakeAnthropic(tool_response("echo", {"text": "hi"}), text_response("Done."))
+    anthropic_client: Any = fake
+
+    async with Client(echo_server()) as echo_client:
+        clients = {"research": mcp_client, "echo": echo_client}
+        chatbot = await Chatbot.create(anthropic_client, "test-model", clients)
+        await chatbot.ask("Echo hi")
+
+    assert {tool["name"] for tool in fake.requests[0]["tools"]} == {
+        "search_papers",
+        "extract_info",
+        "echo",
+    }
+    assert last_tool_result(fake)["content"] == [{"type": "text", "text": "echo: hi"}]
+
+
+async def test_duplicate_tool_names_are_rejected(mcp_client: Client) -> None:
+    anthropic_client: Any = FakeAnthropic()
+
+    async with Client(echo_server("extract_info")) as echo_client:
+        clients = {"research": mcp_client, "echo": echo_client}
+        with pytest.raises(ConfigError, match="'extract_info' is provided by both"):
+            await Chatbot.create(anthropic_client, "test-model", clients)

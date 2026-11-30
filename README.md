@@ -32,6 +32,22 @@ uv run research-server
 npx @modelcontextprotocol/inspector uv run research-server   # inspect it in the browser
 ```
 
+## Connected MCP Servers
+
+The chatbot connects to every server listed in `server_config.json` (the same
+`mcpServers` format Claude Desktop uses). A server that fails to start is skipped
+with a warning.
+
+| Server | Provides | Needs |
+|---|---|---|
+| `research` | arXiv search and stored paper info | `uv` |
+| `fetch` | fetching web pages | `uvx` |
+| `filesystem` | reading and writing files in `papers/` only | Node.js with a working `npx` |
+
+The filesystem server is limited to `papers/` so the model cannot read `.env` or
+other project files. If you change `PAPER_DIR`, change the path in
+`server_config.json` as well.
+
 ## Development
 
 ```bash
@@ -53,7 +69,7 @@ tests/                    test suite
 - [x] Tool-using chatbot for paper search
 - [x] Research MCP server
 - [x] MCP client
-- [ ] Multi-server client with reference servers (filesystem, fetch)
+- [x] Multi-server client with reference servers (filesystem, fetch)
 - [ ] Resources and prompt templates
 - [ ] Claude Desktop integration
 - [ ] Remote deployment (Streamable HTTP, Docker)
